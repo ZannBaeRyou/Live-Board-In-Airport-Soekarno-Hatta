@@ -435,10 +435,14 @@ function showSyncStatus(status, message) {
             break;
     }
 
+    const safeMessage = typeof escapeHtml === 'function'
+        ? escapeHtml(message)
+        : String(message ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+
     el.innerHTML = `
         <span class="sync-dot ${dotClass}"></span>
         <i class="fa-solid ${icon} ${colorClass} me-1"></i>
-        <span class="${colorClass}">${message}</span>
+        <span class="${colorClass}">${safeMessage}</span>
     `;
     el.className = `sync-status-bar ${status}`;
 }

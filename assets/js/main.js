@@ -128,8 +128,6 @@ const TERMINAL_MAP = {
 let activeTab = 'departure';
 let currentTerminal = null;
 let FLIGHT_DATABASE = [];
-let mapAnimationId = null;
-let worldLandGeoJSON = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
     // 1. Fadeout Loader
@@ -224,19 +222,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 9. Manual Sync Button (Admin)
     initSyncButton();
-
-    // 10. Ambil data peta bumi riil (Natural Earth GeoJSON)
-    fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson')
-        .then(res => {
-            if (!res.ok) throw new Error("Gagal mengambil data peta");
-            return res.json();
-        })
-        .then(data => {
-            worldLandGeoJSON = data;
-        })
-        .catch(err => {
-            console.warn("Koneksi offline atau lambat, menggunakan fallback benua lokal:", err);
-        });
 });
 
 /**
@@ -288,7 +273,7 @@ function initFIDSBoard() {
                 if (foundFlight.type !== activeTab) {
                     switchTab(foundFlight.type);
                 }
-                const targetRow = document.getElementById(`flight-row-${cleanTarget}`);
+                const targetRow = document.querySelector(`[data-flight-num="${cleanTarget}"]`) || document.getElementById(`flight-row-${cleanTarget}`);
                 if (targetRow) {
                     targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     targetRow.style.boxShadow = '0 0 25px rgba(56, 189, 248, 0.4)';
@@ -466,6 +451,7 @@ function populateStatusFilterOptions(tabType) {
     const statusFilter = document.getElementById('fids-status-filter');
     if (!statusFilter) return;
 
+    const prevValue = statusFilter.value;
     const allStatusText = typeof __t === 'function' ? __t('filter_all') : 'Semua Status';
     statusFilter.innerHTML = `<option value="" data-i18n="filter_all">${allStatusText}</option>`;
     
@@ -487,6 +473,10 @@ function populateStatusFilterOptions(tabType) {
             <option value="Delayed">Delayed</option>
             <option value="Cancelled">Cancelled</option>
         `;
+    }
+
+    if (prevValue && Array.from(statusFilter.options).some(opt => opt.value === prevValue)) {
+        statusFilter.value = prevValue;
     }
 }
 
@@ -607,9 +597,12 @@ function renderFIDS() {
         const safeStatus = escapeHtml(flight.status);
         const hasValidLogo = flight.logo && (flight.logo.startsWith('http') || flight.logo.startsWith('/') || flight.logo.startsWith('assets/') || flight.logo.includes('.'));
 
+        const uniqueRowId = escapeHtml(String(flight.id || cleanFlightNo));
         const row = document.createElement('div');
         row.className = `fids-row-modern fids-compact-row status-${statusSlug}`;
-        row.id = `flight-row-${cleanFlightNo}`;
+        row.id = `flight-row-${uniqueRowId}`;
+        row.setAttribute('data-flight-id', flight.id || cleanFlightNo);
+        row.setAttribute('data-flight-num', cleanFlightNo);
         row.innerHTML = `
             <!-- Mobile 2-Tier Ultra-Dense Layout (< md) -->
             <div class="fids-mobile-view d-md-none w-100">
@@ -689,840 +682,11 @@ function renderFIDS() {
     });
 }
 
-/**
- * Open FIDS Info Modal
- */
-// Database Koordinat Bandara (Latitude, Longitude)
-const AIRPORT_COORDS = {
-    'CGK': { name: 'Jakarta (CGK)', lat: -6.126, lon: 106.656 },
-    // Domestik
-    'SUB': { name: 'Surabaya (SUB)', lat: -7.380, lon: 112.787 },
-    'JOG': { name: 'Yogyakarta (JOG)', lat: -7.788, lon: 110.432 },
-    'DPS': { name: 'Bali (DPS)', lat: -8.748, lon: 115.168 },
-    'SRG': { name: 'Semarang (SRG)', lat: -6.973, lon: 110.375 },
-    'UPG': { name: 'Makassar (UPG)', lat: -5.061, lon: 119.554 },
-    'PLM': { name: 'Palembang (PLM)', lat: -2.900, lon: 104.701 },
-    'BDJ': { name: 'Banjarmasin (BDJ)', lat: -3.442, lon: 114.761 },
-    'BPN': { name: 'Balikpapan (BPN)', lat: -1.268, lon: 116.894 },
-    'KNO': { name: 'Medan (KNO)', lat: 3.642, lon: 98.880 },
-    'PNK': { name: 'Pontianak (PNK)', lat: -0.150, lon: 109.404 },
-    'SOC': { name: 'Solo (SOC)', lat: -7.514, lon: 110.756 },
-    'MDC': { name: 'Manado (MDC)', lat: 1.549, lon: 124.926 },
-    'KOE': { name: 'Kupang (KOE)', lat: -10.172, lon: 123.670 },
-    // Internasional
-    'KUL': { name: 'Kuala Lumpur (KUL)', lat: 2.745, lon: 101.710 },
-    'MEL': { name: 'Melbourne (MEL)', lat: -37.669, lon: 144.843 },
-    'SIN': { name: 'Singapore (SIN)', lat: 1.364, lon: 103.994 },
-    'MNL': { name: 'Manila (MNL)', lat: 14.509, lon: 121.020 },
-    'DMK': { name: 'Bangkok (DMK)', lat: 13.913, lon: 100.608 },
-    'JED': { name: 'Jeddah (JED)', lat: 21.680, lon: 39.157 },
-    'SGN': { name: 'Ho Chi Minh (SGN)', lat: 10.822, lon: 106.660 },
-    'TPE': { name: 'Taipei (TPE)', lat: 25.080, lon: 121.233 },
-    'DXB': { name: 'Dubai (DXB)', lat: 25.253, lon: 55.364 },
-    'DOH': { name: 'Doha (DOH)', lat: 25.261, lon: 51.565 },
-    'HND': { name: 'Tokyo Haneda (HND)', lat: 35.549, lon: 139.780 },
-    'NRT': { name: 'Tokyo Narita (NRT)', lat: 35.772, lon: 140.393 },
-    'ICN': { name: 'Seoul Incheon (ICN)', lat: 37.460, lon: 126.440 },
-    'AMS': { name: 'Amsterdam (AMS)', lat: 52.308, lon: 4.764 },
-    'AUH': { name: 'Abu Dhabi (AUH)', lat: 24.433, lon: 54.651 }
-};
 
-// Database Label Negara untuk ditampilkan di Globe 3D
-const COUNTRY_LABELS = [
-    // Asia Tenggara
-    { name: 'INDONESIA', name_en: 'INDONESIA', lat: -2.5, lon: 118.0 },
-    { name: 'MALAYSIA', name_en: 'MALAYSIA', lat: 4.2, lon: 101.9 },
-    { name: 'SINGAPURA', name_en: 'SINGAPORE', lat: 1.35, lon: 103.8 },
-    { name: 'FILIPINA', name_en: 'PHILIPPINES', lat: 12.9, lon: 121.8 },
-    { name: 'THAILAND', name_en: 'THAILAND', lat: 15.9, lon: 100.5 },
-    { name: 'VIETNAM', name_en: 'VIETNAM', lat: 16.0, lon: 108.0 },
-    { name: 'MYANMAR', name_en: 'MYANMAR', lat: 19.8, lon: 96.2 },
-    { name: 'KAMBOJA', name_en: 'CAMBODIA', lat: 12.6, lon: 104.9 },
-    { name: 'LAOS', name_en: 'LAOS', lat: 18.2, lon: 103.9 },
-    // Asia Timur
-    { name: 'JEPANG', name_en: 'JAPAN', lat: 36.2, lon: 138.3 },
-    { name: 'KOREA SELATAN', name_en: 'SOUTH KOREA', lat: 35.9, lon: 127.8 },
-    { name: 'TIONGKOK', name_en: 'CHINA', lat: 35.9, lon: 104.2 },
-    { name: 'TAIWAN', name_en: 'TAIWAN', lat: 23.7, lon: 121.0 },
-    { name: 'MONGOLIA', name_en: 'MONGOLIA', lat: 46.9, lon: 103.8 },
-    // Asia Selatan
-    { name: 'INDIA', name_en: 'INDIA', lat: 20.6, lon: 79.0 },
-    { name: 'SRI LANKA', name_en: 'SRI LANKA', lat: 7.9, lon: 80.8 },
-    { name: 'BANGLADESH', name_en: 'BANGLADESH', lat: 23.7, lon: 90.4 },
-    { name: 'NEPAL', name_en: 'NEPAL', lat: 28.4, lon: 84.1 },
-    { name: 'PAKISTAN', name_en: 'PAKISTAN', lat: 30.4, lon: 69.3 },
-    // Timur Tengah
-    { name: 'ARAB SAUDI', name_en: 'SAUDI ARABIA', lat: 23.9, lon: 45.1 },
-    { name: 'UNI EMIRAT ARAB', name_en: 'UAE', lat: 23.4, lon: 53.8 },
-    { name: 'QATAR', name_en: 'QATAR', lat: 25.4, lon: 51.2 },
-    { name: 'TURKI', name_en: 'TURKEY', lat: 39.0, lon: 35.2 },
-    { name: 'IRAN', name_en: 'IRAN', lat: 32.4, lon: 53.7 },
-    { name: 'IRAK', name_en: 'IRAQ', lat: 33.2, lon: 43.7 },
-    // Eropa
-    { name: 'BELANDA', name_en: 'NETHERLANDS', lat: 52.1, lon: 5.3 },
-    { name: 'JERMAN', name_en: 'GERMANY', lat: 51.2, lon: 10.5 },
-    { name: 'PRANCIS', name_en: 'FRANCE', lat: 46.2, lon: 2.2 },
-    { name: 'INGGRIS', name_en: 'UNITED KINGDOM', lat: 55.4, lon: -3.4 },
-    { name: 'ITALIA', name_en: 'ITALY', lat: 42.5, lon: 12.6 },
-    { name: 'SPANYOL', name_en: 'SPAIN', lat: 40.5, lon: -3.7 },
-    { name: 'RUSIA', name_en: 'RUSSIA', lat: 61.5, lon: 105.3 },
-    { name: 'SWEDIA', name_en: 'SWEDEN', lat: 60.1, lon: 18.6 },
-    { name: 'NORWEGIA', name_en: 'NORWAY', lat: 60.5, lon: 8.5 },
-    { name: 'POLANDIA', name_en: 'POLAND', lat: 52.0, lon: 19.1 },
-    { name: 'UKRAINA', name_en: 'UKRAINE', lat: 48.4, lon: 31.2 },
-    // Afrika
-    { name: 'MESIR', name_en: 'EGYPT', lat: 26.8, lon: 30.8 },
-    { name: 'AFRIKA SELATAN', name_en: 'SOUTH AFRICA', lat: -30.6, lon: 22.9 },
-    { name: 'NIGERIA', name_en: 'NIGERIA', lat: 9.1, lon: 8.7 },
-    { name: 'KENYA', name_en: 'KENYA', lat: -0.02, lon: 37.9 },
-    { name: 'ETHIOPIA', name_en: 'ETHIOPIA', lat: 9.1, lon: 40.5 },
-    { name: 'MAROKO', name_en: 'MOROCCO', lat: 31.8, lon: -7.1 },
-    // Oseania
-    { name: 'AUSTRALIA', name_en: 'AUSTRALIA', lat: -25.3, lon: 133.8 },
-    { name: 'SELANDIA BARU', name_en: 'NEW ZEALAND', lat: -40.9, lon: 174.9 },
-    { name: 'PAPUA NUGINI', name_en: 'PAPUA NEW GUINEA', lat: -6.3, lon: 147.2 },
-    // Amerika
-    { name: 'AMERIKA SERIKAT', name_en: 'UNITED STATES', lat: 37.1, lon: -95.7 },
-    { name: 'KANADA', name_en: 'CANADA', lat: 56.1, lon: -106.3 },
-    { name: 'MEKSIKO', name_en: 'MEXICO', lat: 23.6, lon: -102.6 },
-    { name: 'BRASIL', name_en: 'BRAZIL', lat: -14.2, lon: -51.9 },
-    { name: 'ARGENTINA', name_en: 'ARGENTINA', lat: -38.4, lon: -63.6 },
-    { name: 'KOLOMBIA', name_en: 'COLOMBIA', lat: 4.6, lon: -74.3 },
-    { name: 'CHILE', name_en: 'CHILE', lat: -35.7, lon: -71.5 },
-    { name: 'PERU', name_en: 'PERU', lat: -9.2, lon: -75.0 },
-];
 
-// Data Batas Benua (Longitude, Latitude) yang disederhanakan untuk Visualisasi 3D Globe
-const LAND_POLYGONS = [
-    // Eurasia (Europe + Asia)
-    [ [10,70],[30,75],[60,75],[90,75],[120,75],[150,70],[170,60],[140,40],[120,30],[100,10],[105,-5],[95,5],[75,10],[35,15],[30,30],[26,40],[5,60],[10,70] ],
-    // Indonesia / Sumatra
-    [ [95,5],[105,-5],[102,-6],[95,2],[95,5] ],
-    // Java
-    [ [105,-6],[115,-8],[114,-8.5],[105,-7.5],[105,-6] ],
-    // Borneo
-    [ [109,4],[118,4],[118,-4],[109,-4],[109,4] ],
-    // Sulawesi
-    [ [120,2],[125,2],[125,-5],[120,-5],[120,2] ],
-    // New Guinea
-    [ [130,-2],[141,-8],[130,-8],[130,-2] ],
-    // Filipina
-    [ [120,15],[125,15],[125,10],[120,10],[120,15] ],
-    // Jepang
-    [ [130,32],[140,38],[142,40],[140,32],[130,32] ],
-    // Korea
-    [ [125,38],[129,38],[129,34],[125,34],[125,38] ],
-    // Indochina
-    [ [100,20],[109,20],[109,10],[105,8],[100,15],[100,20] ],
-    // India
-    [ [70,20],[88,20],[80,8],[70,20] ],
-    // Arab
-    [ [35,30],[50,30],[60,25],[60,15],[45,12],[35,20],[35,30] ],
-    // Australia
-    [ [113,-22],[130,-12],[142,-10],[153,-25],[148,-38],[115,-35],[113,-22] ],
-    // Afrika
-    [ [15,35],[32,30],[43,10],[20,-34],[12,-15],[10,5],[-15,15],[-10,32],[15,35] ],
-    // Amerika Utara
-    [ [-160,70],[-60,70],[-50,50],[-80,25],[-90,15],[-105,20],[-115,30],[-140,60],[-160,70] ],
-    // Amerika Selatan
-    [ [-72,12],[-35,-5],[-70,-53],[-73,-40],[-70,-20],[-80,0],[-72,12] ]
-];
 
-// Ekstrak kode bandara dari nama rute (misal: "Surabaya (SUB)" -> "SUB")
-function getAirportCode(str) {
-    if (!str) return 'CGK';
-    const match = str.match(/\(([^)]+)\)/);
-    return match ? match[1] : str;
-}
 
-// Proyeksi 3D Orthographic dari Koordinat Bola (Lon, Lat) ke Layar Canvas 2D
-function project3D(lon, lat, centerX, centerY, R, rotX, rotY) {
-    const phi = lat * Math.PI / 180;
-    const lambda = lon * Math.PI / 180;
-    
-    // Cartesian koordinat pada unit bola
-    const x0 = Math.cos(phi) * Math.sin(lambda);
-    const y0 = Math.sin(phi);
-    const z0 = Math.cos(phi) * Math.cos(lambda);
-    
-    // Rotasi Y (spining longitude)
-    const x1 = x0 * Math.cos(rotY) - z0 * Math.sin(rotY);
-    const y1 = y0;
-    const z1 = x0 * Math.sin(rotY) + z0 * Math.cos(rotY);
-    
-    // Rotasi X (tilting latitude)
-    const x2 = x1;
-    const y2 = y1 * Math.cos(rotX) - z1 * Math.sin(rotX);
-    const z2 = y1 * Math.sin(rotX) + z1 * Math.cos(rotX);
-    
-    return {
-        x: centerX + R * x2,
-        y: centerY - R * y2,
-        visible: z2 > 0 // bagian belahan bumi depan (front hemisphere)
-    };
-}
 
-// Proyeksi 3D dari titik unit yang sudah memiliki ketinggian di atas bola bumi
-function project3DPoint(pt3D, centerX, centerY, R, rotX, rotY) {
-    // Rotasi Y (spining longitude)
-    const x1 = pt3D.x0 * Math.cos(rotY) - pt3D.z0 * Math.sin(rotY);
-    const y1 = pt3D.y0;
-    const z1 = pt3D.x0 * Math.sin(rotY) + pt3D.z0 * Math.cos(rotY);
-    
-    // Rotasi X (tilting latitude)
-    const x2 = x1;
-    const y2 = y1 * Math.cos(rotX) - z1 * Math.sin(rotX);
-    const z2 = y1 * Math.sin(rotX) + z1 * Math.cos(rotX);
-    
-    return {
-        x: centerX + R * x2,
-        y: centerY - R * y2,
-        visible: z2 > 0
-    };
-}
-
-// Menghitung titik 3D lengkungan di atas bola bumi (rute lengkung 3D)
-function getArcPoint3D(origin, dest, t, heightFactor = 0.12) {
-    const phi1 = origin.lat * Math.PI / 180;
-    const lam1 = origin.lon * Math.PI / 180;
-    const phi2 = dest.lat * Math.PI / 180;
-    const lam2 = dest.lon * Math.PI / 180;
-    
-    // Titik 3D Asal
-    const x0 = Math.cos(phi1) * Math.sin(lam1);
-    const y0 = Math.sin(phi1);
-    const z0 = Math.cos(phi1) * Math.cos(lam1);
-    
-    // Titik 3D Tujuan
-    const x2 = Math.cos(phi2) * Math.sin(lam2);
-    const y2 = Math.sin(phi2);
-    const z2 = Math.cos(phi2) * Math.cos(lam2);
-    
-    // Interpolasi linier dan normalisasi (NLERP)
-    let x = x0 * (1 - t) + x2 * t;
-    let y = y0 * (1 - t) + y2 * t;
-    let z = z0 * (1 - t) + z2 * t;
-    const len = Math.sqrt(x*x + y*y + z*z);
-    x /= len;
-    y /= len;
-    z /= len;
-    
-    // Kalikan dengan ketinggian rute udara
-    const altitude = 1 + heightFactor * Math.sin(t * Math.PI);
-    return {
-        x0: x * altitude,
-        y0: y * altitude,
-        z0: z * altitude
-    };
-}
-
-// Menggambar daratan bumi riil (dari GeoJSON) atau fallback benua lokal
-function drawRealEarth(ctx, cx, cy, R, rotX, rotY) {
-    const strokeColor = 'rgba(56, 189, 248, 0.45)';
-    const fillColor = 'rgba(56, 189, 248, 0.06)';
-    if (!worldLandGeoJSON) {
-        // Fallback benua lokal jika GeoJSON belum termuat atau offline
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1;
-        ctx.fillStyle = fillColor;
-        LAND_POLYGONS.forEach(poly => {
-            ctx.beginPath();
-            let first = true;
-            let count = 0;
-            for (let i = 0; i < poly.length; i++) {
-                const pt = project3D(poly[i][0], poly[i][1], cx, cy, R, rotX, rotY);
-                if (pt.visible) {
-                    if (first) ctx.moveTo(pt.x, pt.y);
-                    else ctx.lineTo(pt.x, pt.y);
-                    first = false;
-                    count++;
-                } else {
-                    first = true;
-                }
-            }
-            if (count > 1) {
-                ctx.stroke();
-                ctx.fill();
-            }
-        });
-        return;
-    }
-
-    // Gambar benua dari data GeoJSON bumi asli
-    const isLightMode = document.documentElement.getAttribute('data-theme') === 'light';
-    ctx.strokeStyle = isLightMode ? '#94a3b8' : strokeColor; // daylight gray or cyan stroke
-    ctx.lineWidth = 0.8;
-    ctx.fillStyle = isLightMode ? '#ffffff' : 'rgba(56, 189, 248, 0.05)';  // white or cyber cyan fill
-
-    worldLandGeoJSON.features.forEach(feature => {
-        const geom = feature.geometry;
-        if (geom.type === 'Polygon') {
-            drawPolygon3D(ctx, geom.coordinates, cx, cy, R, rotX, rotY);
-        } else if (geom.type === 'MultiPolygon') {
-            geom.coordinates.forEach(polyCoords => {
-                drawPolygon3D(ctx, polyCoords, cx, cy, R, rotX, rotY);
-            });
-        }
-    });
-}
-
-// Helper untuk menggambar ring polygon 3D
-function drawPolygon3D(ctx, coordinates, cx, cy, R, rotX, rotY) {
-    const outerRing = coordinates[0];
-    ctx.beginPath();
-    let first = true;
-    let drawCount = 0;
-    
-    for (let i = 0; i < outerRing.length; i++) {
-        const lon = outerRing[i][0];
-        const lat = outerRing[i][1];
-        
-        const pt = project3D(lon, lat, cx, cy, R, rotX, rotY);
-        if (pt.visible) {
-            if (first) {
-                ctx.moveTo(pt.x, pt.y);
-            } else {
-                ctx.lineTo(pt.x, pt.y);
-            }
-            first = false;
-            drawCount++;
-        } else {
-            first = true; // Potong segment jika garis memutar ke belahan bumi belakang
-        }
-    }
-    if (drawCount > 1) {
-        ctx.stroke();
-        ctx.fill();
-    }
-}
-
-// Fungsi Zoom / Fullscreen untuk Peta Penerbangan (Memindahkan DOM untuk menghindari bug transform modal)
-function toggleFullscreenMap() {
-    const wrapper = document.querySelector('.flight-map-wrapper');
-    if (!wrapper) return;
-    
-    const btn = wrapper.querySelector('.btn-map-zoom');
-    let backdrop = document.getElementById('map-backdrop');
-    
-    if (wrapper.classList.contains('fullscreen-map')) {
-        // KELUAR FULLSCREEN
-        wrapper.classList.remove('fullscreen-map');
-        
-        // Kembalikan peta ke posisinya semula di dalam modal tracker
-        const placeholder = document.getElementById('map-placeholder');
-        if (placeholder && placeholder.parentNode) {
-            placeholder.parentNode.insertBefore(wrapper, placeholder);
-            placeholder.remove();
-        }
-        
-        if (backdrop) {
-            backdrop.classList.remove('show');
-        }
-        if (btn) btn.innerHTML = '<i class="fa-solid fa-expand"></i> Zoom';
-    } else {
-        // MASUK FULLSCREEN
-        // Buat placeholder di modal agar tahu posisi kembalinya peta nanti
-        const placeholder = document.createElement('div');
-        placeholder.id = 'map-placeholder';
-        wrapper.parentNode.insertBefore(placeholder, wrapper);
-        
-        // Pindahkan peta ke body agar lepas dari stacking context dan transform modal
-        document.body.appendChild(wrapper);
-        wrapper.classList.add('fullscreen-map');
-        
-        // Tampilkan backdrop blur gelap di body
-        if (!backdrop) {
-            backdrop = document.createElement('div');
-            backdrop.id = 'map-backdrop';
-            backdrop.className = 'map-fullscreen-backdrop';
-            document.body.appendChild(backdrop);
-            backdrop.addEventListener('click', () => toggleFullscreenMap());
-        }
-        backdrop.classList.add('show');
-        
-        if (btn) btn.innerHTML = '<i class="fa-solid fa-compress"></i> Close';
-    }
-    
-    // Sesuaikan resolusi internal canvas dengan ukuran tampilannya secara instan
-    const _dpr = window.devicePixelRatio || 1;
-    setTimeout(() => {
-        const canvas = document.getElementById('flight-map-canvas');
-        if (canvas) {
-            canvas.width = canvas.clientWidth * _dpr;
-            canvas.height = canvas.clientHeight * _dpr;
-            const ctx = canvas.getContext('2d');
-            ctx.scale(_dpr, _dpr);
-        }
-    }, 50);
-}
-
-// Visualisasi Interaktif 3D Globe Penerbangan
-function startFlightMapAnimation(flight) {
-    stopFlightMapAnimation();
-    
-    const canvas = document.getElementById('flight-map-canvas');
-    if (!canvas) return;
-    
-    // Zoom & DPI
-    const dpr = window.devicePixelRatio || 1;
-    let zoomLevel = 1.0;
-    let targetZoomLevel = 1.0;
-    let initialPinchDist = null;
-    
-    // Atur resolusi awal canvas agar pas dengan wadahnya
-    canvas.width = canvas.clientWidth * dpr;
-    canvas.height = canvas.clientHeight * dpr;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    
-    // Parse Rute
-    const orgCode = flight.type === 'departure' ? 'CGK' : getAirportCode(flight.origin);
-    const destCode = flight.type === 'departure' ? getAirportCode(flight.destination) : 'CGK';
-    
-    const origin = AIRPORT_COORDS[orgCode] || { name: flight.origin || 'Jakarta', lat: -6.126, lon: 106.656 };
-    const destination = AIRPORT_COORDS[destCode] || { name: flight.destination || 'Jakarta', lat: -6.126, lon: 106.656 };
-    
-    // Status Telemetri
-    const isStationary = ['Cancelled', 'Scheduled', 'Check-in'].includes(flight.status);
-    const isLanded = ['Landed', 'Baggage Claim'].includes(flight.status);
-    
-    const targetSpeed = isStationary ? 0 : (isLanded ? 0 : 840);
-    const targetAlt = isStationary ? 0 : (isLanded ? 0 : 36000);
-    const progressPct = flight.progress / 100;
-    
-    // Hitung Heading (Bearing)
-    const dLonRad = (destination.lon - origin.lon) * Math.PI / 180;
-    const lat1Rad = origin.lat * Math.PI / 180;
-    const lat2Rad = destination.lat * Math.PI / 180;
-    const yVal = Math.sin(dLonRad) * Math.cos(lat2Rad);
-    const xVal = Math.cos(lat1Rad) * Math.sin(lat2Rad) - Math.sin(lat1Rad) * Math.cos(lat2Rad) * Math.cos(dLonRad);
-    let bearingDeg = Math.atan2(yVal, xVal) * 180 / Math.PI;
-    bearingDeg = (bearingDeg + 360) % 360;
-    const heading = Math.round(bearingDeg);
-    
-    // Hitung Jarak (Haversine)
-    const R_EARTH = 6371;
-    const dLatRad = (destination.lat - origin.lat) * Math.PI / 180;
-    const aVal = Math.sin(dLatRad / 2) * Math.sin(dLatRad / 2) +
-                 Math.cos(lat1Rad) * Math.cos(lat2Rad) * Math.sin(dLonRad / 2) * Math.sin(dLonRad / 2);
-    const cVal = 2 * Math.atan2(Math.sqrt(aVal), Math.sqrt(1 - aVal));
-    const totalDistance = R_EARTH * cVal;
-    const distanceRemaining = Math.max(0, Math.round(totalDistance * (1 - progressPct)));
-    
-    // Nilai awal efek berhitung HUD
-    let currentSpeed = 0;
-    let currentAlt = 0;
-    let currentDist = totalDistance;
-    let animationFrame = 0;
-    
-    // Tempat penyimpanan rotasi 3D Globe
-    // Set rotasi awal agar otomatis terfokus pada titik tengah rute penerbangan
-    const midLon = (origin.lon + destination.lon) / 2;
-    const midLat = (origin.lat + destination.lat) / 2;
-    
-    let rotY = -midLon * Math.PI / 180;
-    let rotX = midLat * Math.PI / 180;
-    
-    // (Zoom & DPI variables moved above canvas init)
-    
-    // Mouse / Touch Drag and Drop Interaction
-    let isDragging = false;
-    let startX = 0;
-    let startY = 0;
-    let dragRotX = 0;
-    let dragRotY = 0;
-    
-    canvas.onmousedown = (e) => {
-        isDragging = true;
-        startX = e.clientX;
-        startY = e.clientY;
-        dragRotX = rotX;
-        dragRotY = rotY;
-    };
-    
-    window.onmousemove = (e) => {
-        if (!isDragging) return;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        
-        rotY = dragRotY - dx * 0.0075;
-        rotX = dragRotX + dy * 0.0075;
-        
-        // Batasi sudut kemiringan vertikal (lat) agar tidak terbalik
-        rotX = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, rotX));
-    };
-    
-    window.onmouseup = () => {
-        isDragging = false;
-    };
-    
-    canvas.addEventListener('wheel', (e) => {
-        e.preventDefault();
-        targetZoomLevel += e.deltaY > 0 ? -0.15 : 0.15;
-        targetZoomLevel = Math.max(0.8, Math.min(4.0, targetZoomLevel));
-    }, { passive: false });
-    
-    // Touchscreen gesture drag (dengan preventDefault agar tidak bentrok dengan scroll/swipe modal)
-    canvas.addEventListener('touchstart', (e) => {
-        e.stopPropagation();
-        if (e.touches.length === 1) {
-            isDragging = true;
-            startX = e.touches[0].clientX;
-            startY = e.touches[0].clientY;
-            dragRotX = rotX;
-            dragRotY = rotY;
-        } else if (e.touches.length === 2) {
-            isDragging = false;
-            initialPinchDist = Math.hypot(
-                e.touches[0].clientX - e.touches[1].clientX,
-                e.touches[0].clientY - e.touches[1].clientY
-            );
-        }
-    }, { passive: false });
-    
-    canvas.addEventListener('touchmove', (e) => {
-        e.stopPropagation();
-        if (e.cancelable) e.preventDefault();
-        
-        if (isDragging && e.touches.length === 1) {
-            const dx = e.touches[0].clientX - startX;
-            const dy = e.touches[0].clientY - startY;
-            rotY = dragRotY - (dx * 0.0075) / zoomLevel;
-            rotX = dragRotX + (dy * 0.0075) / zoomLevel;
-            rotX = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, rotX));
-        } else if (e.touches.length === 2 && initialPinchDist !== null) {
-            const currentPinchDist = Math.hypot(
-                e.touches[0].clientX - e.touches[1].clientX,
-                e.touches[0].clientY - e.touches[1].clientY
-            );
-            const pinchRatio = currentPinchDist / initialPinchDist;
-            targetZoomLevel = Math.max(0.8, Math.min(4.0, targetZoomLevel * pinchRatio));
-            initialPinchDist = currentPinchDist; // continuous pinch
-        }
-    }, { passive: false });
-    
-    canvas.addEventListener('touchend', () => {
-        isDragging = false;
-    });
-    
-    // Loop Render Animasi Globe
-    function drawGlobeLoop() {
-        const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-        animationFrame++;
-        
-        // Counter efek mengalir
-        if (currentSpeed < targetSpeed) {
-            currentSpeed = Math.min(targetSpeed, currentSpeed + Math.ceil(targetSpeed / 25));
-        }
-        if (currentAlt < targetAlt) {
-            currentAlt = Math.min(targetAlt, currentAlt + Math.ceil(targetAlt / 25));
-        }
-        if (currentDist > distanceRemaining) {
-            currentDist = Math.max(distanceRemaining, currentDist - (totalDistance - distanceRemaining) / 25);
-        }
-        
-        // 1. Skala Radius dan Posisi Globe dinamis terhadap Canvas
-        zoomLevel += (targetZoomLevel - zoomLevel) * 0.15;
-        const logW = canvas.width / dpr;
-        const logH = canvas.height / dpr;
-        const cx = logW / 2;
-        const cy = logH / 2;
-        const R = Math.min(logW, logH) * 0.42 * zoomLevel;
-        
-        // Background ruang angkasa (Daylight Soft White atau Cyber Dark)
-        ctx.fillStyle = isLight ? '#f8fafc' : '#09090b';
-        ctx.fillRect(0, 0, logW, logH);
-        
-        // 2. Lingkaran Dasar Samudera Globe
-        ctx.fillStyle = isLight ? '#e0f2fe' : '#080f21';
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
-        ctx.fill();
-        
-        // Glow tipis pada batas atmosfir
-        ctx.shadowBlur = isLight ? 8 : 15;
-        ctx.shadowColor = isLight ? 'rgba(2, 132, 199, 0.25)' : 'rgba(56, 189, 248, 0.35)';
-        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.3)' : 'rgba(56, 189, 248, 0.4)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.shadowBlur = 0; // reset shadow
-        
-        // 3. Grid Lintang & Bujur Globe (Latitude & Longitude Lines)
-        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.08)' : 'rgba(56, 189, 248, 0.08)';
-        ctx.lineWidth = 0.8;
-        
-        // Lintang (Latitudes)
-        for (let lat = -60; lat <= 60; lat += 30) {
-            ctx.beginPath();
-            let first = true;
-            for (let lon = 0; lon <= 360; lon += 10) {
-                const pt = project3D(lon, lat, cx, cy, R, rotX, rotY);
-                if (pt.visible) {
-                    if (first) ctx.moveTo(pt.x, pt.y);
-                    else ctx.lineTo(pt.x, pt.y);
-                    first = false;
-                } else {
-                    first = true;
-                }
-            }
-            ctx.stroke();
-        }
-        
-        // Bujur (Longitudes)
-        for (let lon = 0; lon < 360; lon += 30) {
-            ctx.beginPath();
-            let first = true;
-            for (let lat = -80; lat <= 80; lat += 5) {
-                const pt = project3D(lon, lat, cx, cy, R, rotX, rotY);
-                if (pt.visible) {
-                    if (first) ctx.moveTo(pt.x, pt.y);
-                    else ctx.lineTo(pt.x, pt.y);
-                    first = false;
-                } else {
-                    first = true;
-                }
-            }
-            ctx.stroke();
-        }
-        
-        // 4. Batas Benua (Landmass Polygons) - Menggunakan data GeoJSON Riil
-        drawRealEarth(ctx, cx, cy, R, rotX, rotY);
-        
-        // 5. Rute Jalur Penerbangan 3D Arc (Lengkung di Atas Bola Bumi)
-        const pathPoints = [];
-        const segments = 40;
-        for (let i = 0; i <= segments; i++) {
-            const t = i / segments;
-            const pt3D = getArcPoint3D(origin, destination, t, 0.15); // ketinggian kelengkungan rute 0.15
-            const pt = project3DPoint(pt3D, cx, cy, R, rotX, rotY);
-            pathPoints.push(pt);
-        }
-        
-        // Glow latar jalur
-        ctx.beginPath();
-        let started = false;
-        for (let i = 0; i < pathPoints.length; i++) {
-            const pt = pathPoints[i];
-            if (pt.visible) {
-                if (!started) ctx.moveTo(pt.x, pt.y);
-                else ctx.lineTo(pt.x, pt.y);
-                started = true;
-            } else {
-                started = false;
-            }
-        }
-        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.25)' : 'rgba(56, 189, 248, 0.25)';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        
-        // Garis putus-putus merayap
-        ctx.beginPath();
-        started = false;
-        for (let i = 0; i < pathPoints.length; i++) {
-            const pt = pathPoints[i];
-            if (pt.visible) {
-                if (!started) ctx.moveTo(pt.x, pt.y);
-                else ctx.lineTo(pt.x, pt.y);
-                started = true;
-            } else {
-                started = false;
-            }
-        }
-        ctx.strokeStyle = isLight ? '#0284c7' : '#38bdf8';
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([4, 6]);
-        ctx.lineDashOffset = -animationFrame * 0.6;
-        ctx.stroke();
-        ctx.setLineDash([]);
-        
-        // 6. Beacons Bandara (Pulsing ring pada permukaan bumi)
-        const pulse = 1 + Math.sin(animationFrame * 0.08) * 0.35;
-        const ptOrg = project3DPoint(getArcPoint3D(origin, destination, 0, 0), cx, cy, R, rotX, rotY);
-        const ptDst = project3DPoint(getArcPoint3D(origin, destination, 1, 0), cx, cy, R, rotX, rotY);
-        
-        if (ptOrg.visible) {
-            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
-            ctx.beginPath();
-            ctx.arc(ptOrg.x, ptOrg.y, 4.5, 0, Math.PI * 2);
-            ctx.fill();
-            
-            ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.4)' : 'rgba(56, 189, 248, 0.5)';
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.arc(ptOrg.x, ptOrg.y, 7 * pulse, 0, Math.PI * 2);
-            ctx.stroke();
-            
-            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-            ctx.font = 'bold 8.5px "Roboto Mono", monospace';
-            ctx.fillText(orgCode, ptOrg.x - 7, ptOrg.y - 10);
-        }
-        
-        if (ptDst.visible) {
-            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
-            ctx.beginPath();
-            ctx.arc(ptDst.x, ptDst.y, 4.5, 0, Math.PI * 2);
-            ctx.fill();
-            
-            ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.4)' : 'rgba(56, 189, 248, 0.5)';
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.arc(ptDst.x, ptDst.y, 7 * pulse, 0, Math.PI * 2);
-            ctx.stroke();
-            
-            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-            ctx.font = 'bold 8.5px "Roboto Mono", monospace';
-            ctx.fillText(destCode, ptDst.x - 7, ptDst.y - 10);
-        }
-        
-        // 7. Render Pesawat Terbang 3D sesuai progress
-        const tPlane = progressPct;
-        const ptPlane3D = getArcPoint3D(origin, destination, tPlane, 0.15);
-        const ptPlane = project3DPoint(ptPlane3D, cx, cy, R, rotX, rotY);
-        
-        if (ptPlane.visible) {
-            // Hitung orientasi (kemiringan pesawat terhadap arah rute berikutnya)
-            const tNext = Math.min(1.0, tPlane + 0.01);
-            const ptPlaneNext3D = getArcPoint3D(origin, destination, tNext, 0.15);
-            const ptPlaneNext = project3DPoint(ptPlaneNext3D, cx, cy, R, rotX, rotY);
-            
-            const planeAngle = Math.atan2(ptPlaneNext.y - ptPlane.y, ptPlaneNext.x - ptPlane.x);
-            
-            ctx.save();
-            ctx.translate(ptPlane.x, ptPlane.y);
-            ctx.rotate(planeAngle);
-            
-            // Bayangan pesawat bersinar (Cyber Cyan)
-            ctx.shadowBlur = 12;
-            ctx.shadowColor = '#38bdf8';
-            ctx.fillStyle = '#38bdf8';
-            
-            // Gambar Pesawat
-            ctx.beginPath();
-            ctx.moveTo(9, 0);       // Nose
-            ctx.lineTo(-2, 3);
-            ctx.lineTo(-4, 9.5);    // Wing R
-            ctx.lineTo(-6.5, 9.5);
-            ctx.lineTo(-4.5, 3);
-            ctx.lineTo(-9, 2.2);
-            ctx.lineTo(-11, 5);     // Stab R
-            ctx.lineTo(-12, 5);
-            ctx.lineTo(-10.5, 0);   // Tail
-            ctx.lineTo(-12, -5);
-            ctx.lineTo(-11, -5);    // Stab L
-            ctx.lineTo(-9, -2.2);
-            ctx.lineTo(-4.5, -3);
-            ctx.lineTo(-6.5, -9.5);
-            ctx.lineTo(-4, -9.5);   // Wing L
-            ctx.lineTo(-2, -3);
-            ctx.closePath();
-            ctx.fill();
-            ctx.restore();
-            ctx.shadowBlur = 0; // reset shadow
-        }
-        
-        // 7.5 Label Nama Negara pada permukaan 3D Globe
-        const isFullscreen = document.querySelector('.flight-map-wrapper')?.classList.contains('fullscreen-map');
-        const labelFontSize = isFullscreen ? 9 : 7;
-        const maxLabels = COUNTRY_LABELS.length;
-        let labelCount = 0;
-        
-        ctx.font = `bold ${labelFontSize}px "Roboto Mono", monospace`;
-        ctx.textAlign = 'center';
-        
-        for (let i = 0; i < COUNTRY_LABELS.length; i++) {
-            const country = COUNTRY_LABELS[i];
-            
-            // Level of Detail (LOD) - Prevent overlapping when zoomed out
-            if (zoomLevel < 1.3 && i % 4 !== 0 && country.name !== 'INDONESIA') continue;
-            if (zoomLevel < 2.0 && i % 2 !== 0 && country.name !== 'INDONESIA') continue;
-            // > 2.0 all countries show
-            const ptC = project3D(country.lon, country.lat, cx, cy, R, rotX, rotY);
-            
-            if (!ptC.visible) continue;
-            
-            // Hanya tampilkan jika ada di dalam lingkaran bola (bukan di tepi)
-            const distFromCenter = Math.sqrt((ptC.x - cx) * (ptC.x - cx) + (ptC.y - cy) * (ptC.y - cy));
-            if (distFromCenter > R * 0.92) continue;
-            
-            // Titik penanda kecil
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.7)';
-            ctx.beginPath();
-            ctx.arc(ptC.x, ptC.y, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-            
-            // Teks nama negara
-            ctx.fillStyle = 'rgba(200, 230, 255, 0.65)';
-            const dispName = (typeof currentLang !== 'undefined' && currentLang === 'en' && country.name_en) ? country.name_en : country.name;
-            ctx.fillText(dispName, ptC.x, ptC.y - 5);
-            labelCount++;
-        }
-        
-        ctx.textAlign = 'start'; // Reset text alignment
-        
-        // 8. Tampilan Cockpit Radar HUD Dashboard Telemetry di Kanan Atas
-        ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(9, 9, 11, 0.88)';
-        const hudX = logW - 122;
-        const hudY = 40; // Diturunkan dari 10 ke 40 agar tidak ketutupan tombol Close
-        const hudW = 112;
-        const hudH = 75;
-        ctx.fillRect(hudX, hudY, hudW, hudH);
-        
-        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.35)' : 'rgba(56, 189, 248, 0.35)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(hudX, hudY, hudW, hudH);
-        
-        ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
-        ctx.font = 'bold 7px "Roboto Mono", monospace';
-        ctx.fillText("FLIGHT TELEMETRY", hudX + 8, hudY + 12);
-        
-        ctx.fillStyle = isLight ? '#64748b' : 'rgba(255, 255, 255, 0.5)';
-        ctx.font = '6.5px "Roboto Mono", monospace';
-        ctx.fillText("SPEED :", hudX + 8, hudY + 25);
-        ctx.fillText("ALT   :", hudX + 8, hudY + 36);
-        ctx.fillText("DIST  :", hudX + 8, hudY + 47);
-        ctx.fillText("HDG   :", hudX + 8, hudY + 58);
-        ctx.fillText("STATUS:", hudX + 8, hudY + 69);
-        
-        ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-        ctx.font = 'bold 7.2px "Roboto Mono", monospace';
-        ctx.fillText(`${currentSpeed} km/h`, hudX + 46, hudY + 25);
-        ctx.fillText(`${currentAlt.toLocaleString()} ft`, hudX + 46, hudY + 36);
-        ctx.fillText(`${Math.round(currentDist)} km`, hudX + 46, hudY + 47);
-        ctx.fillText(`${heading}°`, hudX + 46, hudY + 58);
-        
-        if (flight.status === 'Cancelled') {
-            ctx.fillStyle = '#dc2626';
-        } else if (isLanded) {
-            ctx.fillStyle = '#16a34a';
-        } else if (flight.status === 'Delayed') {
-            ctx.fillStyle = '#d97706';
-        } else {
-            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
-        }
-        ctx.fillText(flight.status.toUpperCase(), hudX + 46, hudY + 69);
-        
-        // Tampilkan petunjuk putar di kiri bawah
-        ctx.fillStyle = isLight ? 'rgba(71, 85, 105, 0.6)' : 'rgba(255, 255, 255, 0.35)';
-        ctx.font = '7px "Roboto Mono", monospace';
-        const hintText = typeof __t === 'function' ? __t('modal_hint') : "◀ SERET MOUSE / TOUCH UNTUK MEMUTAR BUMI ▶";
-        ctx.fillText(hintText, 12, canvas.height - 10);
-        
-        // Loop Frame
-        mapAnimationId = requestAnimationFrame(drawGlobeLoop);
-    }
-    
-    drawGlobeLoop();
-}
-
-// Bersihkan interval / requestAnimationFrame animasi map
-function stopFlightMapAnimation() {
-    if (mapAnimationId) {
-        cancelAnimationFrame(mapAnimationId);
-        mapAnimationId = null;
-    }
-}
 
 /**
  * Open FIDS Info Modal
@@ -1613,31 +777,51 @@ function openModal(flight) {
 
     const closeBtnText = typeof __t === 'function' ? __t('modal_close') : 'TUTUP DETAIL';
 
+    const safeTermName = escapeHtml(termName);
+    const safeStatus = escapeHtml(status);
+    const safeFlightNum = escapeHtml(flightNum);
+    const safeAirlineName = escapeHtml(airlineName);
+    const safeHighlightTitle = escapeHtml(highlightTitle);
+    const safeHighlightVal = escapeHtml(highlightVal);
+    const safeSubRightTitle = escapeHtml(subRightTitle);
+    const safeSubRightVal = escapeHtml(subRightVal);
+    const safeCol1Title = escapeHtml(col1Title);
+    const safeLocCity = escapeHtml(locCity);
+    const safeLocCode = escapeHtml(locCode);
+    const safeCol1Sub = escapeHtml(col1Sub);
+    const safeCol2Title = escapeHtml(col2Title);
+    const safeCol2Val = escapeHtml(col2Val);
+    const safeCol2Sub = escapeHtml(col2Sub);
+    const safeCol3Title = escapeHtml(col3Title);
+    const safeCol3Val = escapeHtml(col3Val);
+    const safeCol3Sub = escapeHtml(col3Sub);
+    const safeCloseBtnText = escapeHtml(closeBtnText);
+
     modal.innerHTML = `
         <div class="fids-modal-content fids-modal-executive ${themeClass}" style="position: relative;">
             <!-- Header Row -->
             <div class="modal-header-row">
                 <div class="d-flex justify-content-between align-items-center w-100 modal-header-top">
-                    <span class="modal-terminal-badge px-3 py-1 rounded-pill small fw-bold font-digital">${termName}</span>
+                    <span class="modal-terminal-badge px-3 py-1 rounded-pill small fw-bold font-digital">${safeTermName}</span>
                     <span class="badge rounded-pill px-3 py-1.5 fw-bold d-inline-flex align-items-center gap-2 font-digital modal-status-badge" style="background: ${statusBg}; color: ${statusText}; border: 1px solid ${statusBorder};">
-                        <span class="status-pulse-dot" style="background: ${dotColor};"></span> ${status}
+                        <span class="status-pulse-dot" style="background: ${dotColor};"></span> ${safeStatus}
                     </span>
                 </div>
                 <div class="d-flex align-items-center gap-2 w-100 modal-header-main mt-2">
                     ${(flight.logo && (flight.logo.startsWith('http') || flight.logo.startsWith('/') || flight.logo.startsWith('assets/') || flight.logo.includes('.'))) ? `<img src="${encodeURI(flight.logo)}" alt="" class="rounded-3 bg-white p-1 modal-airline-emblem" style="width: 28px; height: 28px; object-fit: contain; border: 1px solid #e2e8f0;" onerror="this.style.display='none'">` : ''}
-                    <h2 class="modal-flight-title fw-bold mb-0 font-digital">${flightNum} <span class="modal-flight-airline fw-normal text-secondary">&bull; ${airlineName}</span></h2>
+                    <h2 class="modal-flight-title fw-bold mb-0 font-digital">${safeFlightNum} <span class="modal-flight-airline fw-normal text-secondary">&bull; ${safeAirlineName}</span></h2>
                 </div>
             </div>
 
             <!-- Big Highlight Banner -->
             <div class="modal-highlight-banner modal-compact-highlight">
                 <div class="highlight-banner-left">
-                    <span class="small fw-bold text-uppercase d-block highlight-label" style="color: ${termColor}; letter-spacing: 0.5px; font-size: 0.72rem;">${highlightTitle}</span>
-                    <div class="modal-highlight-val fs-1 fw-bold font-digital" style="line-height: 1.1; margin-top: 2px;">${highlightVal}</div>
+                    <span class="small fw-bold text-uppercase d-block highlight-label" style="color: ${termColor}; letter-spacing: 0.5px; font-size: 0.72rem;">${safeHighlightTitle}</span>
+                    <div class="modal-highlight-val fs-1 fw-bold font-digital" style="line-height: 1.1; margin-top: 2px;">${safeHighlightVal}</div>
                 </div>
                 <div class="highlight-banner-right text-end">
-                    <span class="small fw-bold text-uppercase d-block highlight-label" style="color: ${termColor}; letter-spacing: 0.5px; font-size: 0.72rem;">${subRightTitle}</span>
-                    <div class="modal-highlight-sub-val fs-3 fw-bold font-digital" style="margin-top: 2px;">${subRightVal}</div>
+                    <span class="small fw-bold text-uppercase d-block highlight-label" style="color: ${termColor}; letter-spacing: 0.5px; font-size: 0.72rem;">${safeSubRightTitle}</span>
+                    <div class="modal-highlight-sub-val fs-3 fw-bold font-digital" style="margin-top: 2px;">${safeSubRightVal}</div>
                 </div>
             </div>
 
@@ -1645,38 +829,38 @@ function openModal(flight) {
             <div class="modal-info-grid">
                 <!-- Col 1: Destination / Origin -->
                 <div class="modal-info-card modal-info-card-compact">
-                    <span class="text-secondary small fw-bold text-uppercase modal-card-label">${col1Title}</span>
+                    <span class="text-secondary small fw-bold text-uppercase modal-card-label">${safeCol1Title}</span>
                     <div class="modal-card-value-wrap">
-                        <strong class="modal-card-city text-uppercase font-digital">${locCity}</strong>
-                        ${locCode ? `<span class="modal-card-airport-code badge rounded-pill">${locCode}</span>` : ''}
+                        <strong class="modal-card-city text-uppercase font-digital">${safeLocCity}</strong>
+                        ${safeLocCode ? `<span class="modal-card-airport-code badge rounded-pill">${safeLocCode}</span>` : ''}
                     </div>
-                    <span class="text-secondary small modal-card-sub">${col1Sub}</span>
+                    <span class="text-secondary small modal-card-sub">${safeCol1Sub}</span>
                 </div>
 
                 <!-- Col 2: Check-in / Gate -->
                 <div class="modal-info-card modal-info-card-compact">
-                    <span class="text-secondary small fw-bold text-uppercase modal-card-label">${col2Title}</span>
+                    <span class="text-secondary small fw-bold text-uppercase modal-card-label">${safeCol2Title}</span>
                     <div class="modal-card-value-wrap">
-                        <strong class="modal-card-val font-digital">${col2Val}</strong>
+                        <strong class="modal-card-val font-digital">${safeCol2Val}</strong>
                     </div>
-                    <span class="text-secondary small modal-card-sub">${col2Sub}</span>
+                    <span class="text-secondary small modal-card-sub">${safeCol2Sub}</span>
                 </div>
 
                 <!-- Col 3: Aircraft Model -->
                 <div class="modal-info-card modal-info-card-compact aircraft-card">
                     <div class="aircraft-card-info">
-                        <span class="small fw-bold text-uppercase aircraft-label">${col3Title}</span>
-                        <strong class="aircraft-val font-digital">${col3Val}</strong>
+                        <span class="small fw-bold text-uppercase aircraft-label">${safeCol3Title}</span>
+                        <strong class="aircraft-val font-digital">${safeCol3Val}</strong>
                     </div>
                     <div class="aircraft-card-badge-wrap">
-                        <span class="aircraft-category-pill badge rounded-pill">${col3Sub}</span>
+                        <span class="aircraft-category-pill badge rounded-pill">${safeCol3Sub}</span>
                     </div>
                 </div>
             </div>
 
             <!-- Action / Close Button -->
             <div class="mt-3">
-                <button class="btn btn-modern-outline rounded-pill w-100 py-2 fids-modal-close" onclick="closeModal()" data-i18n="modal_close">${closeBtnText}</button>
+                <button class="btn btn-modern-outline rounded-pill w-100 py-2 fids-modal-close" onclick="closeModal()" data-i18n="modal_close">${safeCloseBtnText}</button>
             </div>
         </div>
     `;
@@ -1691,14 +875,6 @@ function openModal(flight) {
 function closeModal() {
     const modal = document.getElementById('fids-detail-modal');
     modal?.classList.remove('show');
-    
-    // Tutup mode fullscreen map jika sedang aktif dengan pemindahan DOM yang benar
-    const wrapper = document.querySelector('.flight-map-wrapper');
-    if (wrapper && wrapper.classList.contains('fullscreen-map')) {
-        toggleFullscreenMap();
-    }
-    
-    stopFlightMapAnimation();
 }
 
 /**
@@ -1783,7 +959,7 @@ function initParallaxScroll() {
     if (typeof window === 'undefined') return;
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const heroWatermark = document.querySelector('.hero-batik-watermark, .terminal-hero-batik-watermark');
+    const heroWatermark = document.querySelector('.hero-batik-watermark, .terminal-hero-batik-watermark, .banner-batik-watermark');
     let ticking = false;
 
     const updateParallax = () => {
@@ -1902,8 +1078,8 @@ function initAutoRefresh() {
 
         if (currentTerminal) {
             // Kita berada di halaman Terminal
-            if (typeof fetchFlightsForTerminal === 'function') {
-                const freshFlights = await fetchFlightsForTerminal(currentTerminal);
+            if (typeof fetchFlights === 'function') {
+                const freshFlights = await fetchFlights(currentTerminal);
                 if (freshFlights && freshFlights.length > 0) {
                     FLIGHT_DATABASE = freshFlights;
                     renderFIDS(); // Render ulang tabel tanpa kedip
@@ -2056,7 +1232,7 @@ function initQuickSearch() {
             const noMatchMsg = typeof __t === 'function' ? __t('no_flights_match') : 'Tidak ada penerbangan yang cocok dengan';
             dropdown.innerHTML = `
                 <div class="p-3 text-center text-secondary small" data-i18n="quick_search_no_results">
-                    <i class="fa-solid fa-plane-slash me-1"></i> ${noMatchMsg} "${query}"
+                    <i class="fa-solid fa-plane-slash me-1"></i> ${escapeHtml(noMatchMsg)} "${escapeHtml(query)}"
                 </div>
             `;
             dropdown.classList.add('show');
@@ -2066,15 +1242,21 @@ function initQuickSearch() {
         const foundText = typeof __t === 'function' ? __t('quick_search_found') : 'Hasil Pencarian';
         const escText = typeof __t === 'function' ? __t('quick_search_esc') : 'Tekan ESC untuk menutup';
         let html = `<div class="px-3 py-2 small text-secondary border-bottom border-secondary border-opacity-10 d-flex justify-content-between align-items-center">
-            <span style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;"><span data-i18n="quick_search_found">${foundText}</span> (${matches.length})</span>
-            <span style="font-size: 0.7rem;" data-i18n="quick_search_esc">${escText}</span>
+            <span style="font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em;"><span data-i18n="quick_search_found">${escapeHtml(foundText)}</span> (${matches.length})</span>
+            <span style="font-size: 0.7rem;" data-i18n="quick_search_esc">${escapeHtml(escText)}</span>
         </div>`;
 
         matches.forEach(f => {
-            const term = f.terminal || '3';
+            const term = escapeHtml(f.terminal || '3');
             const flightNum = f.number || f.flight_no || '';
+            const safeFlightNum = escapeHtml(flightNum);
+            const safeAirline = escapeHtml(f.airline || 'Airline');
+            const safeRoute = escapeHtml(f.destination || f.origin || 'Route');
+            const safeTime = escapeHtml(f.time || '');
+            const safeGate = escapeHtml(f.gate || 'Gate -');
             const termColor = term === '1' ? 'var(--accent-t1)' : (term === '2' ? 'var(--accent-t2)' : 'var(--accent-t3)');
             const statusKey = f.status || 'Scheduled';
+            const safeStatusKey = escapeHtml(statusKey);
             const isBoarding = statusKey === 'Boarding';
             const isFinalCall = statusKey === 'Final Call';
             const dotClass = isBoarding ? 'pulse-green' : (isFinalCall ? 'pulse-amber' : 'dot-slate');
@@ -2082,15 +1264,15 @@ function initQuickSearch() {
             html += `
                 <a href="terminal${term}.html?flight=${encodeURIComponent(flightNum)}" class="quick-search-item">
                     <div class="d-flex align-items-center gap-2">
-                        <span class="badge font-digital px-2 py-1" style="background: #f1f5f9; color: var(--text-primary); font-size: 0.85rem; border: 1px solid #cbd5e1;">${flightNum}</span>
+                        <span class="badge font-digital px-2 py-1" style="background: #f1f5f9; color: var(--text-primary); font-size: 0.85rem; border: 1px solid #cbd5e1;">${safeFlightNum}</span>
                         <div>
-                            <div class="fw-bold small text-white">${f.airline || 'Airline'} &bull; ${f.destination || f.origin || 'Route'}</div>
-                            <div class="text-secondary" style="font-size: 0.75rem;">${f.time || ''} WIB &bull; <span style="color: ${termColor}; font-weight: 600;">Terminal ${term}</span> &bull; ${f.gate || 'Gate -'}</div>
+                            <div class="fw-bold small text-white">${safeAirline} &bull; ${safeRoute}</div>
+                            <div class="text-secondary" style="font-size: 0.75rem;">${safeTime} WIB &bull; <span style="color: ${termColor}; font-weight: 600;">Terminal ${term}</span> &bull; ${safeGate}</div>
                         </div>
                     </div>
                     <div>
                         <span class="status-pill-modern ${isBoarding ? 'status-pill-boarding' : (isFinalCall ? 'status-pill-final-call' : 'status-pill-scheduled')}">
-                            <span class="status-pulse-dot ${dotClass}"></span> ${statusKey}
+                            <span class="status-pulse-dot ${dotClass}"></span> ${safeStatusKey}
                         </span>
                     </div>
                 </a>
